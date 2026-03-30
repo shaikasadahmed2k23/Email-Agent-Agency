@@ -1,0 +1,407 @@
+{
+  "name": "6hrs Digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "b4ea1c0c-ef35-478c-b116-8610b4a2998a",
+      "name": "Every 6 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -656,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "value": "1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "DigestQueue",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA/edit#gid=0"
+        },
+        "options": {}
+      },
+      "id": "1eb6b884-3922-4f61-9494-08d405bd2c65",
+      "name": "Read DigestQueue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        -448,
+        112
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "uMnwcubGlYYzhfT0",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-has-emails",
+              "leftValue": "={{ $input.all().length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dfe1757e-7ea7-44b1-a3f9-e9d3051504d7",
+      "name": "Any Emails?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build beautiful HTML digest email from all queued emails\nconst items = $input.all();\n\nif (!items || items.length === 0) {\n  return [{ json: { hasEmails: false } }];\n}\n\n// Group emails by priority\nconst high = items.filter(i => i.json.priority === 'high');\nconst medium = items.filter(i => i.json.priority === 'medium');\nconst low = items.filter(i => i.json.priority === 'low');\nconst unsure = items.filter(i => i.json.classification === 'unsure');\n\n// Count spam from SpamLog (approximate from reason field)\nconst totalEmails = items.length;\n\n// Build email card HTML\nconst buildCard = (item, color, badge) => {\n  const subject = item.json.subject || '(No Subject)';\n  const from = item.json.from || 'Unknown';\n  const snippet = item.json.snippet || item.json.body || '';\n  const reason = item.json.reason || '';\n  const truncatedSnippet = snippet.length > 120 ? snippet.substring(0, 120) + '...' : snippet;\n  \n  return `\n  <div style=\"margin-bottom:12px;border-radius:8px;overflow:hidden;border:1px solid #e0e0e0;\">\n    <div style=\"background:${color};padding:10px 16px;display:flex;align-items:center;justify-content:space-between;\">\n      <span style=\"color:white;font-weight:bold;font-size:13px;\">${badge}</span>\n    </div>\n    <div style=\"background:white;padding:12px 16px;\">\n      <p style=\"margin:0 0 4px;font-weight:bold;font-size:14px;color:#1a1a2e;\">${subject}</p>\n      <p style=\"margin:0 0 6px;font-size:12px;color:#666;\">From: ${from}</p>\n      <p style=\"margin:0 0 6px;font-size:13px;color:#444;\">${truncatedSnippet}</p>\n      <p style=\"margin:0;font-size:11px;color:#888;font-style:italic;\">Agent says: ${reason}</p>\n    </div>\n  </div>`;\n};\n\n// Build sections\nlet sectionsHTML = '';\n\nif (medium.length > 0) {\n  sectionsHTML += `<h3 style=\"color:#1a1a2e;margin:20px 0 10px;font-size:15px;\">📌 Medium Priority (${medium.length})</h3>`;\n  medium.forEach(item => {\n    sectionsHTML += buildCard(item, '#2980b9', '📧 MEDIUM');\n  });\n}\n\nif (low.length > 0) {\n  sectionsHTML += `<h3 style=\"color:#1a1a2e;margin:20px 0 10px;font-size:15px;\">📄 Low Priority (${low.length})</h3>`;\n  low.forEach(item => {\n    sectionsHTML += buildCard(item, '#7f8c8d', '📧 LOW');\n  });\n}\n\nif (unsure.length > 0) {\n  sectionsHTML += `<h3 style=\"color:#1a1a2e;margin:20px 0 10px;font-size:15px;\">❓ Flagged for Review (${unsure.length})</h3>`;\n  unsure.forEach(item => {\n    sectionsHTML += buildCard(item, '#f39c12', '⚠️ UNSURE');\n  });\n}\n\n// Current time IST\nconst now = new Date();\nconst istTime = now.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });\n\n// Full HTML email\nconst htmlEmail = `\n<!DOCTYPE html>\n<html>\n<body style=\"font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#f5f5f5;padding:20px;\">\n\n  <!-- Header -->\n  <div style=\"background:linear-gradient(135deg,#1a1a2e,#16213e);color:white;padding:24px;border-radius:12px 12px 0 0;text-align:center;\">\n    <h1 style=\"margin:0;font-size:22px;\">📬 Your Email Digest</h1>\n    <p style=\"margin:8px 0 0;font-size:13px;opacity:0.8;\">${istTime} IST</p>\n  </div>\n\n  <!-- Stats bar -->\n<div style=\"background:#2980b9;padding:16px 20px;display:flex;justify-content:space-around;text-align:center;gap:10px;\">\n    <div style=\"color:white;background:rgba(255,255,255,0.15);padding:12px 20px;border-radius:8px;min-width:80px;\">\n      <div style=\"font-size:24px;font-weight:bold;\">${totalEmails}</div>\n      <div style=\"font-size:11px;opacity:0.9;margin-top:4px;\">Useful</div>\n    </div>\n    <div style=\"color:white;background:rgba(255,255,255,0.15);padding:12px 20px;border-radius:8px;min-width:80px;\">\n      <div style=\"font-size:24px;font-weight:bold;\">${medium.length}</div>\n      <div style=\"font-size:11px;opacity:0.9;margin-top:4px;\">Medium</div>\n    </div>\n    <div style=\"color:white;background:rgba(255,255,255,0.15);padding:12px 20px;border-radius:8px;min-width:80px;\">\n      <div style=\"font-size:24px;font-weight:bold;\">${low.length}</div>\n      <div style=\"font-size:11px;opacity:0.9;margin-top:4px;\">Low</div>\n    </div>\n    <div style=\"color:white;background:rgba(255,255,255,0.15);padding:12px 20px;border-radius:8px;min-width:80px;\">\n      <div style=\"font-size:24px;font-weight:bold;\">${unsure.length}</div>\n      <div style=\"font-size:11px;opacity:0.9;margin-top:4px;\">Flagged</div>\n    </div>\n  </div>\n\n  <!-- Email cards -->\n  <div style=\"background:#f5f5f5;padding:20px;\">\n    ${sectionsHTML}\n  </div>\n\n  <!-- Footer -->\n  <div style=\"background:#1a1a2e;color:white;padding:16px;border-radius:0 0 12px 12px;text-align:center;font-size:12px;\">\n    <p style=\"margin:0;opacity:0.8;\">Your Smart Email Agent 🤖 | Powered by Groq LLaMA 3.3</p>\n    <p style=\"margin:6px 0 0;opacity:0.6;\">High priority emails were forwarded instantly. This digest contains the rest.</p>\n  </div>\n\n</body>\n</html>`;\n\nreturn [{\n  json: {\n    hasEmails: true,\n    totalEmails,\n    htmlEmail,\n    digestTime: istTime,\n    subjectLine: `📬 Email Digest — ${totalEmails} emails filtered for you (${istTime} IST)`\n  }\n}];"
+      },
+      "id": "8529be22-7a37-40ea-9778-1a8ecd945808",
+      "name": "Build Digest Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "a63637253@gmail.com",
+        "subject": "={{ $json.subjectLine }}",
+        "message": "={{ $json.htmlEmail }}",
+        "options": {}
+      },
+      "id": "50986b02-f75b-4cb4-9005-8e09f7c01a26",
+      "name": "Send Digest Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        224,
+        0
+      ],
+      "webhookId": "38227399-b66f-4ed5-819d-8276115c1a82",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "KI9YZvab0NCsDoMg",
+          "name": "Gmail OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $('Read DigestQueue').all();\nreturn items.map(item => ({\n  json: {\n    subject: item.json.subject,\n    sent_in_digest: 'true'\n  }\n}));"
+      },
+      "id": "ac110291-2755-40fc-9912-fd6317d9774a",
+      "name": "Prepare Sheet Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "value": "1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "=DigestQueue",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "subject"
+          ],
+          "schema": [
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "from",
+              "displayName": "from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "priority",
+              "displayName": "priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "snippet",
+              "displayName": "snippet",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "classification",
+              "displayName": "classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "originalSubject",
+              "displayName": "originalSubject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "userFeedback",
+              "displayName": "userFeedback",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "isValidFeedback",
+              "displayName": "isValidFeedback",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sent_in_digest",
+              "displayName": "sent_in_digest",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "5599bfbf-598f-4c91-aa90-091ade837b97",
+      "name": "Mark as Sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        672,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "uMnwcubGlYYzhfT0",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// No emails to digest — skip silently\nconsole.log('No new emails in DigestQueue — skipping digest.');\nreturn [{ json: { skipped: true, reason: 'No unsent emails in queue' } }];"
+      },
+      "id": "264017b2-a7d4-4f59-8500-09d27833c497",
+      "name": "Skip — No Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        224
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every 6 Hours": {
+      "main": [
+        [
+          {
+            "node": "Read DigestQueue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read DigestQueue": {
+      "main": [
+        [
+          {
+            "node": "Any Emails?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Emails?": {
+      "main": [
+        [
+          {
+            "node": "Build Digest Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip — No Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Digest Email": {
+      "main": [
+        [
+          {
+            "node": "Send Digest Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Digest Email": {
+      "main": [
+        [
+          {
+            "node": "Prepare Sheet Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Sheet Update": {
+      "main": [
+        [
+          {
+            "node": "Mark as Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "f40f6b19-f79b-4e31-b018-452b5bfe3286",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a0a020b461463b2edec9dd803a996717b3a1ddab76518760c469cc027170a3ac"
+  },
+  "id": "QdYTK4JFZ9jJheNt",
+  "tags": []
+}

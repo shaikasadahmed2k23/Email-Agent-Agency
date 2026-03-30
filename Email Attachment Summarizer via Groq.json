@@ -1,0 +1,1118 @@
+{
+  "name": "Email Attachment Summarizer via Groq",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "6a891c45-e313-44d0-9c3b-fc35e5109770",
+      "name": "Every 6 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1584,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "limit": 3,
+        "simple": false,
+        "filters": {
+          "q": "is:unread newer_than:1d"
+        },
+        "options": {}
+      },
+      "id": "b65de714-804c-4caf-861f-51e444fc970e",
+      "name": "Fetch Unread Emails",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -1360,
+        352
+      ],
+      "webhookId": "2e0ed5ae-77b3-40ce-8d58-b95d1c4b8f02",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "KI9YZvab0NCsDoMg",
+          "name": "Gmail OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"model\": \"llama-3.3-70b-versatile\", \"temperature\": 0.1, \"max_tokens\": 500, \"messages\": [ { \"role\": \"system\", \"content\": \"You are an intelligent email classifier. Analyze emails and return ONLY a valid JSON object with no extra text. Return: {classification: spam/useful/unsure, priority: high/medium/low, reason: one sentence, is_event: true/false, event_title: string or null, event_date: YYYY-MM-DD or null, event_time: HH:MM or null, event_location: string or null, has_unsubscribe: true/false}\" }, { \"role\": \"user\", \"content\": \"Classify this email: FROM: \" + ($json.from?.value?.[0]?.address || $json.from?.text || \"unknown\") + \" SUBJECT: \" + ($json.subject || \"No Subject\") + \" BODY: \" + ($json.text || $json.snippet || \"\") } ] } }}",
+        "options": {}
+      },
+      "id": "f7ce1207-9a82-45b3-ad96-b46784a84630",
+      "name": "Groq Classifier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -240,
+        496
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "7arMjci6yYSk42Di",
+          "name": "Header Auth account"
+        }
+      },
+      "notes": "Uses Groq HTTP API directly — see setup instructions"
+    },
+    {
+      "parameters": {
+        "jsCode": "const emailData = $('Loop Over Items').first().json;\nconst groqRaw = $input.first().json;\n\nlet classification = {};\ntry {\n  let rawText = '';\n  if (groqRaw.choices && groqRaw.choices[0]) {\n    rawText = groqRaw.choices[0].message.content;\n  }\n  rawText = rawText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  classification = JSON.parse(rawText);\n} catch(e) {\n  classification = {\n    classification: 'unsure', priority: 'low',\n    reason: 'Could not parse AI response',\n    is_event: false, event_title: null, event_date: null,\n    event_time: null, event_location: null, has_unsubscribe: false\n  };\n}\n\n// From field properly extract karo\nconst fromAddress = emailData.from?.value?.[0]?.address || '';\nconst fromName = emailData.from?.value?.[0]?.name || '';\nconst fromFormatted = fromName ? `${fromName} <${fromAddress}>` : fromAddress;\n\n// Parse event_date if it is relative like \"tomorrow\"\nlet parsedEventDate = classification.event_date;\nif (parsedEventDate && typeof parsedEventDate === 'string') {\n  const lower = parsedEventDate.toLowerCase();\n  const now = new Date();\n  if (lower === 'tomorrow') {\n    const tomorrow = new Date(now);\n    tomorrow.setDate(tomorrow.getDate() + 1);\n    parsedEventDate = tomorrow.toISOString().split('T')[0];\n  } else if (lower === 'today') {\n    parsedEventDate = now.toISOString().split('T')[0];\n  }\n  // If already in YYYY-MM-DD format, keep it\n}\n\nreturn [{\n  json: {\n    messageId: emailData.id,\n    threadId: emailData.threadId,\n    subject: emailData.subject || '(No Subject)',\n    from: fromFormatted,\n    date: emailData.date || '',\n    body: emailData.text || '',\n    classification: classification.classification || 'unsure',\n    priority: classification.priority || 'low',\n    reason: classification.reason || '',\n    is_event: classification.is_event || false,\n    event_title: classification.event_title || null,\n    event_date: parsedEventDate || null,\n    event_time: classification.event_time || null,\n    event_location: classification.event_location || null,\n    has_unsubscribe: classification.has_unsubscribe || false\n  }\n}];\n"
+      },
+      "id": "4f291d23-d455-41d0-9031-a188b1f5d182",
+      "name": "Parse & Merge Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-spam",
+              "leftValue": "={{ $json.classification }}",
+              "rightValue": "spam",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f5cd8b05-b260-4e9d-a091-8cf5d2ad5507",
+      "name": "Is Spam?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { subject: $input.item.json.subject, from: $input.item.json.from, classification: \"spam\", has_unsubscribe: $input.item.json.has_unsubscribe, reason: $input.item.json.reason, timestamp: new Date().toISOString() } }];"
+      },
+      "id": "0a8259ee-7a89-45b5-af02-f84279bf320c",
+      "name": "Log Spam",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-useful",
+              "leftValue": "={{ $json.classification }}",
+              "rightValue": "useful",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1b304fdd-ff49-48f9-8307-c0a7984a364c",
+      "name": "Is Useful?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-high",
+              "leftValue": "={{ $json.priority }}",
+              "rightValue": "high",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fabba919-7c7b-4a1a-b999-fc61d8ee8fd6",
+      "name": "High Priority?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "a63637253@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "message": "=<div><h2>HIGH PRIORITY: {{ $json.subject }}</h2><p>From: {{ $json.from }}</p><p>Date: {{ $json.date }}</p><p>Why forwarded: {{ $json.reason }}</p><div>{{ $json.htmlBody || $json.body }}</div></div>",
+        "options": {}
+      },
+      "id": "6af33b57-057f-4007-a403-48f473bf6180",
+      "name": "Forward Instantly",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1552,
+        256
+      ],
+      "webhookId": "a3f1070e-10db-4341-85a3-0edfc6b71ab3",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "KI9YZvab0NCsDoMg",
+          "name": "Gmail OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "DigestQueue",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "subject": "={{ $json.subject }}",
+            "from": "={{ $json.from }}",
+            "date": "={{ $json.date }}",
+            "priority": "={{ $json.priority }}",
+            "reason": "={{ $json.reason }}",
+            "snippet": "={{ $json.body ? $json.body.substring(0, 200) : \"\" }}",
+            "body": "={{ $json.body ? $json.body.substring(0, 1000) : \"\" }}",
+            "classification": "={{ $json.classification }}",
+            "timestamp": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "from",
+              "displayName": "from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "priority",
+              "displayName": "priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "snippet",
+              "displayName": "snippet",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "classification",
+              "displayName": "classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "edf9f165-564a-4527-88a9-25328b812b0d",
+      "name": "Add to Digest Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        2000,
+        448
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "H1eKsJqPZ6qZxxJt",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-event",
+              "leftValue": "={{ $json.is_event }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "ignoreCase": true,
+          "looseTypeValidation": true
+        }
+      },
+      "id": "c103883c-4e32-44b1-a5e0-abc46a646066",
+      "name": "Has Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "shaikasadahmed2k23@gmail.com",
+          "mode": "list",
+          "cachedResultName": "shaikasadahmed2k23@gmail.com"
+        },
+        "start": "={{ $json.event_date + \"T\" + ($json.event_time || \"09:00\") + \":00\" }}",
+        "end": "={{ $json.event_date + \"T\" + ($json.event_time ? String(parseInt($json.event_time.split(\":\")[0]) + 1).padStart(2,\"0\") + \":\" + $json.event_time.split(\":\")[1] : \"10:00\") + \":00\" }}",
+        "additionalFields": {
+          "description": "={{ \"Auto-saved by Email Agent - From: \" + $json.from + \" - \" + $json.subject }}",
+          "location": "={{ $json.event_location || \"\" }}",
+          "summary": "={{ $json.event_title || $json.subject }}"
+        }
+      },
+      "id": "286cd110-d800-4dd1-89ed-ce597a0b1ad5",
+      "name": "Save to Google Calendar",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1776,
+        528
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "NCCDunlSp9sDaSHa",
+          "name": "Google Calendar OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "a63637253@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "message": "=<div><h2>NEEDS YOUR INPUT: {{ $json.subject }}</h2><p>From: {{ $json.from }}</p><p>Date: {{ $json.date }}</p><p>Agent says: {{ $json.reason }}</p><p>Please reply with USEFUL or SPAM to train the agent.</p><div>{{ $json.htmlBody || $json.body }}</div></div>",
+        "options": {}
+      },
+      "id": "63b4c6ad-fbb0-4f3d-bf01-ce86c28bdd1a",
+      "name": "Ask User (Unsure)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1328,
+        640
+      ],
+      "webhookId": "95fcc317-06f7-40e7-abdd-85fedc1d9877",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "KI9YZvab0NCsDoMg",
+          "name": "Gmail OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 396050601,
+          "mode": "list",
+          "cachedResultName": "FeedbackLog",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA/edit#gid=396050601"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "from",
+              "displayName": "from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "classification",
+              "displayName": "classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "user_feedback",
+              "displayName": "user_feedback",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "threadId",
+              "displayName": "threadId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "labelIds",
+              "displayName": "labelIds",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "f7978717-5c52-4e80-ae01-d324987f5029",
+      "name": "Log Unsure to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        1552,
+        640
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "H1eKsJqPZ6qZxxJt",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1707046716,
+          "mode": "list",
+          "cachedResultName": "SpamLog",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA/edit#gid=1707046716"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "from",
+              "displayName": "from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "has_unsubscribe",
+              "displayName": "has_unsubscribe",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "classification",
+              "displayName": "classification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "41edc7b7-7438-4a66-ab7f-8b6f5575406d",
+      "name": "Log Spam to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        1328,
+        160
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "uMnwcubGlYYzhfT0",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 100,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -1136,
+        352
+      ],
+      "id": "44bbf5dd-d1c9-4ac2-b126-b1cbaeaa97db",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "operation": "markAsRead",
+        "messageId": "={{$json.id || $json.messageId }}"
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        432,
+        352
+      ],
+      "id": "04f7d5f9-09d7-4f14-a6c8-2420b2b8576a",
+      "name": "Mark a message as read",
+      "webhookId": "d436303f-93bd-4db0-ade8-b4bac8de5b04",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "KI9YZvab0NCsDoMg",
+          "name": "Gmail OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 806238306,
+          "mode": "list",
+          "cachedResultName": "SenderRules",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1h82Su9hOxPV-7Tcep_svacyyDM4z3ojJH7vhKaK62YA/edit#gid=806238306"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "email",
+              "lookupValue": "={{ $json.from.value[0].address }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -912,
+        352
+      ],
+      "id": "78199640-700b-46d7-bc79-cb25b6847a40",
+      "name": "Check Sender Rules (Gets white/black)",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "uMnwcubGlYYzhfT0",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const senderData = $input.all();\nconst emailData = $('Loop Over Items').first().json;\n\n// Check if any rule found\nif (senderData.length > 0 && senderData[0].json && senderData[0].json.rule) {\n  const rule = senderData[0].json.rule.toLowerCase();\n  return [{\n    json: {\n      ...emailData,\n      sender_rule: rule,\n      skip_groq: true\n    }\n  }];\n}\n\n// No rule found - go to Groq normally\nreturn [{\n  json: {\n    ...emailData,\n    sender_rule: 'unknown',\n    skip_groq: false\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -688,
+        352
+      ],
+      "id": "4ffeae2d-b47f-4a50-ba43-2297aea122f4",
+      "name": "Sender Routed?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0662c293-5381-4b6f-b113-24cd467a17e0",
+              "leftValue": "={{ $json.skip_groq === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -464,
+        352
+      ],
+      "id": "42950dad-c492-468e-97ee-7dac6634c140",
+      "name": "Skip Groq? If white or black found: Groq"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.item.json;\nconst rule = item.sender_rule;\n\nif (rule === 'blacklist') {\n  return [{\n    json: {\n      ...item,\n      classification: 'spam',\n      priority: 'low',\n      reason: 'Sender is blacklisted by user',\n      is_event: false,\n      event_title: null,\n      event_date: null,\n      event_time: null,\n      event_location: null,\n      has_unsubscribe: false\n    }\n  }];\n}\n\n// Whitelist\nreturn [{\n  json: {\n    ...item,\n    classification: 'useful',\n    priority: 'high',\n    reason: 'Sender is whitelisted by user',\n    is_event: false,\n    event_title: null,\n    event_date: null,\n    event_time: null,\n    event_location: null,\n    has_unsubscribe: false\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        208
+      ],
+      "id": "4f8c1047-5d02-4cfe-b009-16ccf737fca6",
+      "name": "Apply Sender Rule"
+    },
+    {
+      "parameters": {},
+      "id": "bd894465-11db-4886-bde9-e783ff6f3aae",
+      "name": "Combine Classifications",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        208,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const markAsRead = $input.first().json;\n\n// Check which node was executed\nlet fullData;\nif ($('Parse & Merge Data').isExecuted) {\n  fullData = $('Parse & Merge Data').first().json;\n} else {\n  fullData = $('Apply Sender Rule').first().json;\n}\n\nreturn [{\n  json: {\n    ...fullData,\n    ...markAsRead\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        352
+      ],
+      "id": "e373faa9-dcee-4cd5-a189-aedc257f1791",
+      "name": "Restore Data"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every 6 Hours": {
+      "main": [
+        [
+          {
+            "node": "Fetch Unread Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Unread Emails": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Classifier": {
+      "main": [
+        [
+          {
+            "node": "Parse & Merge Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Merge Data": {
+      "main": [
+        [
+          {
+            "node": "Combine Classifications",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Is Spam?": {
+      "main": [
+        [
+          {
+            "node": "Log Spam",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Useful?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Spam": {
+      "main": [
+        [
+          {
+            "node": "Log Spam to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Useful?": {
+      "main": [
+        [
+          {
+            "node": "High Priority?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask User (Unsure)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High Priority?": {
+      "main": [
+        [
+          {
+            "node": "Has Event?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Forward Instantly",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Event?": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Calendar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add to Digest Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Google Calendar": {
+      "main": [
+        [
+          {
+            "node": "Add to Digest Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask User (Unsure)": {
+      "main": [
+        [
+          {
+            "node": "Log Unsure to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Check Sender Rules (Gets white/black)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark a message as read": {
+      "main": [
+        [
+          {
+            "node": "Restore Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Sender Rules (Gets white/black)": {
+      "main": [
+        [
+          {
+            "node": "Sender Routed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sender Routed?": {
+      "main": [
+        [
+          {
+            "node": "Skip Groq? If white or black found: Groq",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Groq? If white or black found: Groq": {
+      "main": [
+        [
+          {
+            "node": "Apply Sender Rule",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Combine Classifications",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Groq Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Sender Rule": {
+      "main": [
+        [
+          {
+            "node": "Combine Classifications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Classifications": {
+      "main": [
+        [
+          {
+            "node": "Mark a message as read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Data": {
+      "main": [
+        [
+          {
+            "node": "Is Spam?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "8679d7a0-5f4e-4a2c-9761-b58b1b741dc9",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a0a020b461463b2edec9dd803a996717b3a1ddab76518760c469cc027170a3ac"
+  },
+  "id": "iulZckZ0ZRYEDXFD",
+  "tags": [
+    {
+      "updatedAt": "2026-03-30T10:30:45.118Z",
+      "createdAt": "2026-03-30T10:30:45.118Z",
+      "id": "jciBsMRA39yHGg1I",
+      "name": "Email Automation"
+    },
+    {
+      "updatedAt": "2026-03-30T10:30:45.088Z",
+      "createdAt": "2026-03-30T10:30:45.088Z",
+      "id": "rQJTXtuwADs248vs",
+      "name": "Groq AI"
+    }
+  ]
+}
